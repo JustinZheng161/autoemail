@@ -1,0 +1,85 @@
+{
+  "language": "zh_CN",
+  "custom_translations": {},
+  "email": {
+    "imap_server": "imap.example.com",
+    "imap_port": 993,
+    "smtp_server": "smtp.example.com",
+    "smtp_port": 587,
+    "username": "your_email@example.com",
+    "password": "your_password_here",
+    "use_ssl": true
+  },
+  "ai": {
+    "api_endpoint": "https://api.openai.com/v1/chat/completions",
+    "api_key": "your_api_key_here",
+    "model": "gpt-3.5-turbo",
+    "max_tokens": 800,
+    "temperature": 0.8,
+    "request_timeout": 30,
+    "max_retries": 3
+  },
+  "persona": {
+    "name": "Your Name",
+    "title": "Your Title",
+    "company": "Your Company",
+    "department": "Your Department",
+    "language_style": "professional_friendly",
+    "tone": "warm",
+    "reply_language": "auto",
+    "signature": "Your Name\nYour Title | Your Company\nPhone: Your Phone\nEmail: your_email@example.com",
+    "greeting_style": "time_based",
+    "personality_traits": [
+      "professional",
+      "friendly",
+      "efficient"
+    ],
+    "reply_habits": {
+      "use_emoji": false,
+      "use_exclamation": true,
+      "paragraph_spacing": true,
+      "closing_style": "best_regards"
+    },
+    "custom_persona_file": null,
+    "extended_attributes": {}
+  },
+  "context": {
+    "include_history": true,
+    "history_count": 5,
+    "history_time_range_days": 30,
+    "analyze_relationship": true,
+    "track_topics": true
+  },
+  "time_management": {
+    "working_hours": {
+      "start": "09:00",
+      "end": "18:00"
+    },
+    "working_days": [1, 2, 3, 4, 5],
+    "rest_periods": [
+      {"start": "12:00", "end": "13:00"},
+      {"start": "22:00", "end": "08:00"}
+    ],
+    "auto_reply_delay_minutes": 5,
+    "max_reply_per_hour": 20
+  },
+  "reporting": {
+    "enabled": true,
+    "frequency": "daily",
+    "report_time": "18:00",
+    "include_summary": true,
+    "include_stats": true,
+    "recipients": ["admin@example.com"]
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "logs/email_manager.log",
+    "max_size_mb": 10,
+    "backup_count": 5,
+    "console_output": true
+  },
+  "database": {
+    "type": "sqlite",
+    "path": "data/emails.db"
+  }
+}
