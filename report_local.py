@@ -6,9 +6,11 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 
 def fixed_offset(value):
@@ -35,6 +37,30 @@ def label(value):
     return str(value) if value not in (None, '') else '未标注'
 
 
+def inspect_snapshot(db):
+    """Identify a frozen, standalone SQLite export before opening it."""
+    message = '请使用独立的离线 SQLite 副本（journal_mode=DELETE），不要直接读取运行中的库'
+    with db.open('rb') as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('数据库路径必须指向一个普通文件')
+        header = handle.read(100)
+    if len(header) < 100 or header[:16] != b'SQLite format 3\0':
+        raise ValueError('数据库不是有效的 SQLite 文件')
+    # A WAL-format main file by itself can be an incomplete copy of a live
+    # database. Never interpret it as a standalone snapshot.
+    if header[18:20] != b'\x01\x01':
+        raise ValueError(message)
+    for suffix in ('-wal', '-shm', '-journal'):
+        sidecar = db.with_name(db.name + suffix)
+        try:
+            sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(message)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def make_report(db, start, end, naive_tz=timezone.utc, include_details=False):
     """Count only [start, end); never update this snapshot."""
     columns = "id, received_at, sender, category, priority, status"
@@ -43,10 +69,12 @@ def make_report(db, start, end, naive_tz=timezone.utc, include_details=False):
     db = db.resolve(strict=True)
     if not db.is_file():
         raise ValueError('数据库路径必须指向一个普通文件')
+    fingerprint = inspect_snapshot(db)
     senders, categories, statuses = Counter(), Counter(), Counter()
     important, invalid, total = [], 0, 0
-    # The URI opens an existing DB only; query_only is a second guard.
-    with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as connection:
+    # SQLite may create WAL/SHM sidecars with mode=ro alone. immutable=1 is
+    # appropriate only under the standalone, frozen-input contract above.
+    with closing(sqlite3.connect(db.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
         connection.execute('PRAGMA query_only = ON')
         for row in connection.execute(f'SELECT {columns} FROM emails'):
             eid, raw_ts, sender, category, priority, status, *details = row
@@ -67,6 +95,8 @@ def make_report(db, start, end, naive_tz=timezone.utc, include_details=False):
                     important.append(item)
                     important.sort(reverse=True)
                     del important[10:]
+    if inspect_snapshot(db) != fingerprint:
+        raise ValueError('统计期间数据库发生变化，未生成报告；请使用独立的离线副本')
     report = {
         'start_utc': start.isoformat(), 'end_utc': end.isoformat(),
         'total': total, 'unread': statuses['unread'],

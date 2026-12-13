@@ -94,9 +94,14 @@ python run.py --mode auto
 起始时间、不含结束时间；日期会按记录中的时区归一到 UTC：
 
 ```bash
-python report_local.py data/emails.db \
+python report_local.py snapshots/emails-export.db \
   --start 2026-12-01T00:00:00+08:00 --end 2027-01-01T00:00:00+08:00
 ```
+
+先把已停止写入的库导出为单独的 SQLite 副本，并在**副本**上设
+`PRAGMA journal_mode=DELETE;`。不要把运行中的库或 WAL 模式库的主文件
+直接复制作为输入，未合并的记录可能仍在 WAL 中。查看工具不会修改副本或
+创建日志文件；检测到日志文件、WAL 格式或读取期间副本变化时，不输出报告。
 
 旧记录没有时区时默认按 UTC 解读；若确定该库使用北京时间写入旧记录，追加
 `--naive-offset +08:00`。无效日期不计入任何时间段，报告会单列全库无效日期数量。
