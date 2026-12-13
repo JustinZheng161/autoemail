@@ -1,5 +1,6 @@
 """Exercise only the real offline reporting CLI against invented local mail."""
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sqlite3
@@ -7,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'report_local.py'
 DUMMY_SCHEMA = '''
@@ -82,6 +84,62 @@ VALUES (?, ?, ?, ?, ?, ?, '仅用于测试，不应输出')
         result = self.invoke('--end', '2026-11-30T00:00:00+08:00')
         self.assertEqual(result.returncode, 2)
         self.assertIn('起始时间必须早于', result.stderr)
+
+    def test_checkpointed_wal_database_without_sidecars_is_rejected_without_creating_them(self):
+        with sqlite3.connect(self.db) as connection:
+            self.assertEqual(connection.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+        connection.close()
+        before = {p.name: p.read_bytes() for p in self.db.parent.iterdir()}
+        self.assertEqual(list(before), [self.db.name])
+        result = self.invoke()
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('journal_mode=DELETE', result.stderr)
+        self.assertEqual({p.name: p.read_bytes() for p in self.db.parent.iterdir()}, before)
+
+    def test_live_rollback_journal_is_left_untouched(self):
+        with sqlite3.connect(self.db) as writer:
+            writer.execute('UPDATE emails SET category = ? WHERE id = 1', ('未提交编辑',))
+            journal = self.db.with_name(self.db.name + '-journal')
+            self.assertTrue(journal.is_file())
+            before = {p.name: p.read_bytes() for p in self.db.parent.iterdir()}
+            result = self.invoke()
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('journal_mode=DELETE', result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in self.db.parent.iterdir()}, before)
+            writer.rollback()
+
+    def test_standalone_backup_preserves_content_and_creates_no_sidecars(self):
+        copy = self.db.with_name('backup副本.sqlite3')
+        source = sqlite3.connect(self.db)
+        target = sqlite3.connect(copy)
+        try:
+            self.assertEqual(source.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+            source.backup(target)
+            self.assertEqual(target.execute('PRAGMA journal_mode=DELETE').fetchone()[0], 'delete')
+        finally:
+            target.close()
+            source.close()
+        before = {p.name: p.read_bytes() for p in self.db.parent.iterdir()}
+        result = self.invoke(database=copy)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['total'], 4)
+        self.assertEqual(report['categories'], {'未标注': 1, '项目 & 进度': 3})
+        self.assertEqual({p.name: p.read_bytes() for p in self.db.parent.iterdir()}, before)
+
+    def test_changed_file_fingerprint_never_returns_a_report(self):
+        spec = importlib.util.spec_from_file_location('report_local', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        start = module.iso_timestamp('2026-12-01T00:00:00+08:00')
+        end = module.iso_timestamp('2026-12-02T00:00:00+08:00')
+        original = module.inspect_snapshot(self.db)
+        changed = (*original[:-1], original[-1] + 1)
+        with patch.object(module, 'inspect_snapshot', side_effect=(original, changed)):
+            with self.assertRaisesRegex(ValueError, '统计期间数据库发生变化'):
+                module.make_report(self.db, start, end)
 
 
 if __name__ == '__main__':
